@@ -18,8 +18,8 @@ tree-sitter-ruby
 PyGithub
 
 # Backend
-fastapi
-uvicorn
+fastapi==0.117.1
+uvicorn==0.34.0
 jinja2
 
 # Environment variables
