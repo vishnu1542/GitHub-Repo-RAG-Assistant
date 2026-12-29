@@ -1,10 +1,10 @@
 """Local CPU inference for both repository and query vectors."""
 
-import os
-from pathlib import Path
 from threading import Lock
 
 import numpy as np
+
+from app.embeddings.paths import model_directory
 
 MODEL = "BAAI/bge-small-en-v1.5"
 _load_lock = Lock()
@@ -19,7 +19,8 @@ def local_runtime():
             from huggingface_hub import hf_hub_download
             from tokenizers import Padding, Tokenizer, Truncation
 
-            directory = Path(os.getenv("EMBED_MODEL_DIR", "data/bge-small-en-v1.5"))
+            directory = model_directory()
+            directory.mkdir(parents=True, exist_ok=True)
             for name in ("tokenizer.json", "onnx/model.onnx"):
                 if not (directory / name).is_file():
                     hf_hub_download(MODEL, name, local_dir=directory, token=False)

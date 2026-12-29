@@ -1,12 +1,11 @@
 """Pack Markdown blocks without adding synthetic lines to cited text."""
 
 import logging
-import os
 from functools import lru_cache
-from pathlib import Path
 
 from langchain_core.documents import Document
 
+from app.embeddings.paths import model_directory
 from app.parser.parser import Span
 
 log = logging.getLogger(__name__)
@@ -23,9 +22,7 @@ def _tokenizer(path):
 
 
 def _length_function(estimate):
-    path = (
-        Path(os.getenv("EMBED_MODEL_DIR", "data/bge-small-en-v1.5")) / "tokenizer.json"
-    )
+    path = model_directory() / "tokenizer.json"
     if path.is_file():
         tokenizer = _tokenizer(path)
         return lambda text: max(1, len(tokenizer.encode(text).ids) - 2)

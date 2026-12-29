@@ -148,6 +148,12 @@ For the optional PostgreSQL migration and rollback tests, install `pgserver` in 
 
 For the optional headless UI test, install Google Chrome and run `.\.venv\Scripts\python.exe -m pip install playwright` before pytest. The suite uses fixture blobs, mocked external providers, real grammar libraries, local Qdrant and temporary SQLite. It exercises failed updates, isolation, restart persistence, citation resolution and conversation management. Server-side payload index behavior and hosted model quality require separate live validation.
 
+## Vercel model cache
+
+The Vercel function uses `/tmp/bge-small-en-v1.5` for model files and `/tmp/huggingface` for Hub caches. Leave `EMBED_MODEL_DIR` unset or specify a directory under `/tmp`. The app redirects relative or deployment-directory settings to scratch storage. Local runs still use `data/bge-small-en-v1.5` by default.
+
+Use hosted `QDRANT_URL`, `QDRANT_API_KEY` and `DATABASE_URL` for durable storage. A cold instance may download the model again. After deploying, test indexing a small repository and asking a question since the health endpoint does not load the model.
+
 ## Deployment constraints
 
 Keep `data/` private and persistent. Embedded Qdrant requires one process per storage directory. The existing `api/index.py` adapter remains, but ephemeral serverless storage cannot provide durable SQLite history. Use a persistent host for this configuration. Large repositories can hit GitHub quotas, memory limits and request timeouts because indexing is synchronous. Protect public deployments with authentication and request limits. Source snippets, questions and relevant history go to Gemma or another free model via OpenRouter for answer generation. Avoid submitting secrets.
