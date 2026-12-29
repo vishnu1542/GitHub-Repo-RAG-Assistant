@@ -435,3 +435,16 @@ h2 {
     grid-template-rows: auto minmax(330px, 56vh) auto;
   }
 }
+#conversation { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
+#conversation legend { font-weight: 600; }
+#conversation :is(select, input, button) {
+  border: 1px solid #38455b; border-radius: 8px; color: #ebefff;
+  background: #151d2d; padding: 9px; margin: 6px 0; font: inherit; font-size: 14px;
+}
+#conversation :is(select, input) { width: 100%; }
+#conversation .actions { display: flex; gap: 6px; }
+#conversation summary { cursor: pointer; margin: 14px 0 6px; }
+#conversation button:enabled:hover { border-color: #8aa7ff; }
+#conversation:disabled { opacity: .55; }
+#notes { max-height: 250px; overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
+#notes button { margin-right: 6px; }

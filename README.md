@@ -1,548 +1,153 @@
 # GitHub Code Assistance
 
-GitHub Code Assistance is a FastAPI-based RAG application that lets a user analyze a public GitHub repository and ask questions about its codebase through a modern chat interface.
+Analyze a public GitHub repository, ask about its implementation and resume previous conversations. The FastAPI app serves both the chat interface and the API.
 
-The app preserves the existing RAG pipeline:
+## Local setup
 
-```text
-GitHub Repository URL
-    -> GitHubRepoLoader
-    -> Repository files
-    -> CodeParser
-    -> CodeChunk
-    -> LangChain Documents
-    -> Hugging Face embeddings
-    -> Qdrant collection: github_code
-    -> Retriever filtered by project_id
-    -> Gemini-powered CodeAssistant
-    -> FastAPI response
-    -> Frontend chat UI
-```
-
-## Features
-
-- Analyze a public GitHub repository from a URL.
-- Generate a stable `project_id` from repository owner and name.
-- Store all repository chunks in one Qdrant collection named `github_code`.
-- Skip duplicate indexing when the same `project_id` already exists in Qdrant.
-- Retrieve answers only from the selected repository using `project_id`.
-- Ask natural-language questions about the indexed code.
-- Display assistant responses in a clean chat-style frontend.
-- Show source file metadata when available.
-- Keep all secrets on the backend.
-- Serve frontend and backend from the same FastAPI app.
-
-## Project Structure
-
-```text
-Github_code_assistance/
-|
-├── app/
-│   ├── __init__.py
-│   ├── main.py
-│   |
-│   ├── frontend/
-│   │   ├── templates/
-│   │   │   └── index.html
-│   │   └── static/
-│   │       ├── app.js
-│   │       └── styles.css
-│   |
-│   ├── github_repo_loader/
-│   │   ├── __init__.py
-│   │   └── repo_loader.py
-│   |
-│   ├── parser/
-│   │   ├── __init__.py
-│   │   ├── language.py
-│   │   ├── parser.py
-│   │   └── tree_utils.py
-│   |
-│   ├── chunker/
-│   │   ├── __init__.py
-│   │   └── chunker.py
-│   |
-│   ├── embeddings/
-│   │   ├── __init__.py
-│   │   └── embedding.py
-│   |
-│   ├── vector_store/
-│   │   ├── __init__.py
-│   │   └── vector_store.py
-│   |
-│   ├── retrieval/
-│   │   ├── __init__.py
-│   │   └── retriever.py
-│   |
-│   ├── llm/
-│   │   ├── __init__.py
-│   │   └── assistance.py
-│   |
-│   └── model/
-│       ├── __int__.py
-│       └── chunk.py
-|
-├── .env
-├── .env.example
-├── .gitignore
-├── requirements.txt
-└── README.md
-```
-
-## Main Components
-
-### FastAPI Backend
-
-File: `app/main.py`
-
-Responsibilities:
-
-- Serves the frontend at `/`.
-- Serves static files from `/static`.
-- Exposes API routes for repository indexing and chat.
-- Connects frontend requests to the existing RAG pipeline.
-- Handles duplicate repository checks through Qdrant.
-- Converts pipeline errors into user-friendly HTTP responses.
-
-### GitHub Repository Loader
-
-File: `app/github_repo_loader/repo_loader.py`
-
-Responsibilities:
-
-- Validates GitHub repository URLs.
-- Uses `GITHUB_AUTH` to connect to GitHub.
-- Loads supported files from public repositories.
-- Ignores directories such as `.git`, `node_modules`, `venv`, `dist`, and `build`.
-
-### Parser
-
-Files:
-
-- `app/parser/parser.py`
-- `app/parser/language.py`
-
-Responsibilities:
-
-- Maps file extensions to supported languages.
-- Uses Tree-sitter for supported code files.
-- Creates LangChain `Document` objects for text-like files such as Markdown, JSON, CSV, and text.
-
-### Chunker
-
-File: `app/chunker/chunker.py`
-
-Responsibilities:
-
-- Splits parsed source code into class, method, and function chunks.
-- Splits text/Markdown files with LangChain text splitters.
-- Handles JSON and CSV chunking.
-
-### Embeddings
-
-File: `app/embeddings/embedding.py`
-
-Responsibilities:
-
-- Uses Hugging Face Inference API.
-- Embedding model: `BAAI/bge-small-en-v1.5`.
-- Supports `HF_TOKEN`.
-- Also supports `HF_INFERENCE` as a fallback.
-
-### Vector Store
-
-File: `app/vector_store/vector_store.py`
-
-Responsibilities:
-
-- Connects to Qdrant Cloud.
-- Uses one collection: `github_code`.
-- Stores each chunk with metadata and `project_id`.
-- Checks whether a repository already exists using `project_exists(project_id)`.
-- Creates a payload index for `project_id`.
-
-### Retriever
-
-File: `app/retrieval/retriever.py`
-
-Responsibilities:
-
-- Embeds the user query.
-- Searches Qdrant using a required `project_id` filter.
-- Optionally supports filtering by file name.
-- Returns LangChain `Document` objects.
-
-### LLM Assistant
-
-File: `app/llm/assistance.py`
-
-Responsibilities:
-
-- Uses Gemini through `langchain_google_genai`.
-- Generates answers from retrieved repository context.
-- Normalizes structured LLM responses into plain text for the API.
-
-### Frontend
-
-Files:
-
-- `app/frontend/templates/index.html`
-- `app/frontend/static/styles.css`
-- `app/frontend/static/app.js`
-
-Responsibilities:
-
-- Provides a modern dark UI.
-- Accepts a GitHub repository URL.
-- Calls `/api/repository` to index or load an existing repository.
-- Enables chat after repository readiness.
-- Calls `/api/chat` for user questions.
-- Displays assistant answers and source metadata.
-
-## Environment Variables
-
-Create a `.env` file in the project root.
-
-```env
-GITHUB_AUTH=your_github_token
-HF_TOKEN=your_huggingface_token
-QDRANT_URL=your_qdrant_cloud_url
-QDRANT_API_KEY=your_qdrant_api_key
-GEMINI_API_KEY=your_gemini_api_key
-```
-
-Backward-compatible names supported by the code:
-
-```env
-HF_INFERENCE=your_huggingface_token
-Qdrant_URL=your_qdrant_cloud_url
-Qdrant_API_KEY=your_qdrant_api_key
-```
-
-Use the uppercase names for new deployments.
-
-Do not expose these values in frontend JavaScript.
-
-## Installation
-
-Create and activate a virtual environment.
-
-Windows:
+Use Python 3.12 from the repository root. In PowerShell, skip the first command if you already have a working `.venv`.
 
 ```powershell
-python -m venv venv
-.\venv\Scripts\activate
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-macOS/Linux:
+For hosted Gemma chat, create an [OpenRouter API key](https://openrouter.ai/settings/keys) and set OPENROUTER_API_KEY in your private .env file. Restart the backend after editing. Indexing and query embeddings run locally without a Hugging Face token. The [free Gemma endpoint](https://openrouter.ai/google/gemma-4-31b-it:free) has rate limits and may be temporarily unavailable. If Gemma reports an upstream rate limit, the app retries once via the [OpenRouter free router](https://openrouter.ai/openrouter/free) and uses that route for two minutes. The router may send the same context to a different free model. Account limits still apply. Only model IDs ending in `:free` and `openrouter/free` are accepted. Set a public-read `GITHUB_AUTH` token for higher request limits. Keep tokens out of source control. The example config uses persistent embedded Qdrant and SQLite and needs no database server.
 
-```bash
-python -m venv venv
-source venv/bin/activate
+```powershell
+.\.venv\Scripts\python.exe -m app.main
 ```
 
-Install dependencies:
+On macOS or Linux use `python3.12 -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -r requirements.txt`, `cp -n .env.example .env`, edit the file and run `python -m app.main`.
 
-```bash
-pip install -r requirements.txt
+Open [the app](http://127.0.0.1:8000/) or [interactive API docs](http://127.0.0.1:8000/docs). Analyze a repository by its root URL. Select a conversation or ask a question to start one. Use **Code filters** to narrow retrieval. **Repository memories** lets you review, search, edit and remove extracted notes.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI[Browser] --> API[FastAPI]
+    API --> GH[PyGithub default branch commit and blobs]
+    GH --> Detect[Language detection and ignore rules]
+    Detect --> Parse[Tree-sitter or structural fallback]
+    Parse --> Chunks[Line ranges and symbol metadata]
+    Chunks --> HF[Local BGE embeddings on CPU]
+    HF --> Stage[Stage and verify a new generation]
+    Stage --> Q[(Qdrant github_code)]
+    API --> Scope[Session + project + thread]
+    Scope --> DB[(Neon PostgreSQL or SQLite)]
+    DB --> Query[Follow-up expansion and query embedding]
+    Query --> Search[Filtered top five snippets]
+    Q --> Search
+    Search --> Model[Gemma or another free model via OpenRouter with numbered evidence]
+    Model --> Resolve[Resolve citations from snippet metadata]
+    Resolve --> DB
+    Resolve --> UI
 ```
 
-## Run Locally
+### Discovery and parsing
 
-From the project root:
+The loader pins each read to the selected commit, rejects private repositories and incomplete GitHub trees, and skips dependencies, build outputs, symlinks, binary or non-UTF-8 data, generated files and oversized blobs. It applies root and nested `.gitignore` rules on a best-effort basis. An exclusion in a parent file takes precedence over nested exceptions. Unsupported extensions and disabled languages are logged at INFO.
 
-```bash
-python -m app.main
+[Language configuration](app/parser/language.py) maps suffixes, common extensionless filenames, shebangs and C/C++ header hints. All 20 languages have separate grammar packages.
+
+| Group | Configuration names | Examples of extracted structures |
+| --- | --- | --- |
+| Python, Java, C# | `python`, `java`, `csharp` | Classes, methods, decorators, imports, constructors |
+| JavaScript, TypeScript | `javascript`, `typescript` | Exports, arrow functions, interfaces, route calls, JSX and TSX |
+| C, C++, Go, Rust | `c`, `cpp`, `go`, `rust` | Declarators, structs, enums, implementations |
+| PHP, Ruby, Kotlin, Swift | `php`, `ruby`, `kotlin`, `swift` | Classes, modules, functions |
+| HTML, CSS, SQL, Shell/Bash | `html`, `css`, `sql`, `bash` | Elements, rules, statements, shell functions |
+| JSON, YAML, Markdown | `json`, `yaml`, `markdown` | Pairs, mappings, sections |
+
+CSV and plain text remain available as `csv` and `text` through fallback splitting. A missing grammar or syntax error logs the path and reason. Structural regular expressions supply boundaries in that case. Source lines outside declarations are retained. The chunker keeps complete small declarations, indexes nested names, and splits larger units at child boundaries or overlapping line windows. Oversized lines use recursive character splitting. The default budget estimates 380 tokens from UTF-8 length and lexical units. It is approximate. Embeddings include path and symbol hints.
+
+### README and Markdown retrieval
+
+Markdown chunks follow headings and retain the full heading path in metadata. Short examples and tables stay with their introduction when they fit. Long tables split by rows and carry column names into subsequent chunks. Large fenced examples split by line and keep the opening fence as context. These labels stay outside the cited source. The chunker uses the cached BGE tokenizer when available and estimates sizes before the first model download.
+
+To narrow a search, set the file path filter to `README.md` and the symbol filter to an exact heading such as `Local setup`. Analyze previously indexed repositories once to rebuild their chunks.
+
+### Index and upgrade behavior
+
+`github_code` uses unnamed 384-dimensional cosine vectors for `BAAI/bge-small-en-v1.5`. The app creates a missing collection and checks existing dimensions and distance before writing. An incompatible collection requires a separate compatible database or a deliberate migration. The app never drops the collection.
+
+**Analyze each repository again after switching to local embeddings after upgrading.** Old unversioned points stay on disk and are excluded from retrieval. The original `owner_repository` project ID is preserved. Each chunk stores `project_id`, `repo_id`, `repo_url`, `commit_sha`, `generation`, `language`, `file_path`, `file_name`, `chunk_type`, `symbol_name`, `symbols`, `imports`, `strategy`, one-based inclusive `start_line` and `end_line`, and original source in `code`.
+
+Matching commit, repository and pipeline settings reuse the active index. Changes trigger a full rebuild. Each batch is written under a fresh generation. A verified count precedes the single active-pointer upsert. Readers filter by project and active generation. Failed staging and old generations are cleaned up on a best-effort basis. An interrupted process or ambiguous write timeout can leave invisible points. Allow space for two generations. Use one indexing process. Concurrent writers on separate hosts require external coordination.
+
+### Memory and grounding
+
+The backend gives each browser a random, HttpOnly, SameSite Strict `rag_session` cookie lasting one year. A hash scopes memory records along with the project ID. Retain the cookie in API clients. Anyone using the same browser profile shares that history. Clearing cookies loses access. This is anonymous session isolation without account login or cross-device recovery.
+
+Each thread stores questions, answers, source references, timestamps and revision. The latest turns provide follow-up context and older turns contribute short extracts to a bounded rolling summary. Rule-based extraction saves selected preferences, decisions, attempted solutions and cited technical findings. Relevant notes can be shared across the same session's threads in one project. Word overlap and preference priority select up to four notes. Technical notes and prior turns from other commits are excluded from model context. Historical entries remain available for review. Clear or delete a thread to remove its history, summary and notes.
+
+Short or referential queries can include the previous topic in the embedding request. Gemma or another free model via OpenRouter receives bounded history and numbered snippets. The prompt prioritizes current source. The server resolves valid numeric references to path and line ranges, discards unknown reference numbers and returns an insufficient-evidence response without a valid citation. This validates reference provenance. It cannot prove every model claim. Semantic top-five retrieval does not build an exhaustive call graph.
+
+## Neon cloud memory
+
+1. Create a Neon project. In the [Neon console](https://console.neon.tech/), choose **Connect**, your database and role, then copy the pooled PostgreSQL connection string. The role needs permission to create the `rag_memory` schema and tables.
+2. Stop the backend and install the updated dependencies with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+3. Set `DATABASE_URL` in your private `.env` to the complete connection string, including its query parameters. Keep it out of the frontend and version control. Leave `MEMORY_DB` pointing to your existing SQLite file.
+4. To keep existing conversations, run the migration below **before** starting any new cloud conversations. Skip the migration for an empty account.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.migrate_memory
 ```
 
-The app starts at:
+The migration reads a snapshot of the local SQLite file, copies all browser sessions and projects, preserves thread IDs and message order, then verifies row counts before committing. It refuses a destination with existing threads. A failed copy rolls back. The local file is unchanged. Conversation owners still need the original browser cookie.
 
-```text
-http://127.0.0.1:8000
+Restart with `.\.venv\Scripts\python.exe -m app.main`. Create a conversation, then check `rag_memory.threads`, `rag_memory.turns` and `rag_memory.notes` in Neon. Only extracted notes appear in the last table. Hosted connections verify the server certificate. If the configured server fails, the API returns 503. To return to the local snapshot, clear `DATABASE_URL` and restart. Changes do not sync between databases. Repository embeddings stay in Qdrant and need no reindexing for this switch.
+
+## Configuration
+
+Existing environment variables take precedence over `.env`. The selected memory backend creates its schema on first use.
+
+| Variable | Purpose |
+| --- | --- |
+| `GITHUB_AUTH` | Optional GitHub token |
+| `EMBED_MODEL_DIR` | Local BGE folder, default `data/bge-small-en-v1.5`. Missing files (`tokenizer.json` and `onnx/model.onnx`) download from the public Hugging Face Hub on first use. Subsequent embeddings run offline. |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter API key and model, default `google/gemma-4-31b-it:free` |
+| `QDRANT_PATH` | Embedded storage directory, `data/qdrant` in the example |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Server or Cloud connection takes priority over local path. Legacy `Qdrant_URL` and `Qdrant_API_KEY` also work |
+| `SUPPORTED_LANGUAGES` | Comma-separated names from the table. Empty enables all |
+| `MAX_FILE_BYTES`, `EMBED_BATCH_SIZE` | Defaults of 262144 bytes and 24 documents |
+| `DATABASE_URL` | Optional pooled PostgreSQL connection string from Neon. Empty selects SQLite. |
+| `MEMORY_DB` | SQLite path, default `data/memory.sqlite3` |
+| `RECENT_TURNS`, `MEMORY_BUDGET` | Four recent turns and 3000 UTF-8 bytes of model history by default |
+| `COOKIE_SECURE` | Set to `1` behind an HTTPS proxy. HTTPS requests enable it automatically |
+
+## API
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/health` | Process health only |
+| `POST /api/repository` | Accepts `{"repo_url":"https://github.com/owner/repo"}`. Returns project ID, owner, repository, cache status, file and chunk counts and message |
+| `POST /api/chat` | Accepts `{"project_id":"owner_repo","query":"Where is validation implemented?"}`. Returns `thread_id`, `answer` and `sources` |
+| `GET /api/threads` | List conversations, newest first |
+| `POST /api/threads` | Create an empty conversation |
+| `GET /api/threads/{tid}` | Read turns, timestamps, citations and summary |
+| `DELETE /api/threads/{tid}/memory` | Clear the conversation and keep its ID |
+| `DELETE /api/threads/{tid}` | Remove the conversation and its notes |
+| `GET /api/memories` | List notes, with optional `q` for relevance ranking |
+| `PATCH /api/memories/{nid}` | Update a note using `{"content":"Updated decision"}` |
+| `DELETE /api/memories/{nid}` | Remove a note |
+
+Supply `?project_id=owner_repo` on every thread and memory endpoint. Pass the returned `thread_id` in the next chat body to continue. Omitting it starts a new thread. Optional exact filters are `language`, `file_name`, `file_path` and `symbol_name`. A missing project requires selection and a mismatched thread returns 404.
+
+## Validation
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest httpx
+.\.venv\Scripts\python.exe -m pytest -q
+node --check app/frontend/static/app.js
 ```
 
-You can also run with Uvicorn directly:
+For the optional PostgreSQL migration and rollback tests, install `pgserver` in the test environment. These tests use a disposable local server without your Neon credentials.
 
-```bash
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+For the optional headless UI test, install Google Chrome and run `.\.venv\Scripts\python.exe -m pip install playwright` before pytest. The suite uses fixture blobs, mocked external providers, real grammar libraries, local Qdrant and temporary SQLite. It exercises failed updates, isolation, restart persistence, citation resolution and conversation management. Server-side payload index behavior and hosted model quality require separate live validation.
 
-## API Endpoints
+## Deployment constraints
 
-### Health Check
-
-```http
-GET /api/health
-```
-
-Response:
-
-```json
-{
-  "status": "ok",
-  "app": "GitHub Code Assistance"
-}
-```
-
-### Analyze Repository
-
-```http
-POST /api/repository
-```
-
-Request:
-
-```json
-{
-  "repo_url": "https://github.com/owner/repository"
-}
-```
-
-Response when repository is newly indexed:
-
-```json
-{
-  "project_id": "owner_repository",
-  "repository": "repository",
-  "owner": "owner",
-  "already_exists": false,
-  "indexed_files": 24,
-  "chunks": 120,
-  "message": "Repository indexed successfully. You can start asking questions."
-}
-```
-
-Response when repository already exists:
-
-```json
-{
-  "project_id": "owner_repository",
-  "repository": "repository",
-  "owner": "owner",
-  "already_exists": true,
-  "indexed_files": 0,
-  "chunks": 0,
-  "message": "Repository already indexed. You can start asking questions."
-}
-```
-
-### Chat
-
-```http
-POST /api/chat
-```
-
-Request:
-
-```json
-{
-  "project_id": "owner_repository",
-  "query": "How does authentication work?"
-}
-```
-
-Response:
-
-```json
-{
-  "answer": "Authentication is implemented in...",
-  "sources": [
-    {
-      "file_name": "auth.py",
-      "file_path": "app/auth.py",
-      "start_line": 10,
-      "end_line": 72
-    }
-  ]
-}
-```
-
-## End-to-End Flow
-
-1. User opens the app in the browser.
-2. User enters a public GitHub repository URL.
-3. Frontend sends the URL to `POST /api/repository`.
-4. Backend validates the URL and loads the repository metadata.
-5. Backend generates `project_id` from owner and repository name.
-6. Backend checks Qdrant using `project_exists(project_id)`.
-7. If the project already exists, backend skips loading, parsing, chunking, embedding, and storing.
-8. If the project does not exist, backend loads supported repository files.
-9. Parser parses code files with Tree-sitter and text-like files as documents.
-10. Chunker creates LangChain documents.
-11. Embedder creates Hugging Face embeddings.
-12. Vector store writes chunks and metadata into Qdrant.
-13. Frontend enables the chat UI.
-14. User asks a question.
-15. Frontend sends `project_id` and query to `POST /api/chat`.
-16. Backend embeds the query.
-17. Retriever searches Qdrant only inside the matching `project_id`.
-18. Retrieved documents are passed to the LLM assistant.
-19. Backend returns the final answer and sources.
-20. Frontend displays the response in chat format.
-
-## Supported File Types
-
-The parser currently supports extensions configured in `app/parser/language.py`, including:
-
-- `.py`
-- `.java`
-- `.js`
-- `.ts`
-- `.c`
-- `.cpp`
-- `.h`
-- `.go`
-- `.csv`
-- `.txt`
-- `.json`
-- `.md`
-
-## Error Handling
-
-The backend handles common failures with friendly API responses:
-
-- Invalid GitHub URL.
-- Repository not found.
-- Private or inaccessible repository.
-- GitHub API errors.
-- Empty repository.
-- No supported files.
-- No indexable chunks.
-- Missing environment variables.
-- Qdrant connection errors.
-- Embedding errors.
-- LLM errors.
-- Invalid chat requests.
-
-## Vercel Deployment
-
-Vercel can deploy FastAPI apps through its Python runtime. This project keeps the FastAPI instance in `app/main.py`.
-
-For Vercel detection, add this adapter file if it is not already present:
-
-```python
-# app/index.py
-from app.main import app
-```
-
-Recommended `.vercelignore`:
-
-```gitignore
-venv/
-__pycache__/
-*.pyc
-.ipynb_checkpoints/
-practice.ipynb
-app/practice2.ipynb
-data/
-.git/
-.env
-```
-
-Set these environment variables in Vercel:
-
-```env
-GITHUB_AUTH=your_github_token
-HF_TOKEN=your_huggingface_token
-QDRANT_URL=your_qdrant_cloud_url
-QDRANT_API_KEY=your_qdrant_api_key
-GEMINI_API_KEY=your_gemini_api_key
-```
-
-Deploy with:
-
-```bash
-npm i -g vercel
-vercel login
-vercel
-```
-
-Production deploy:
-
-```bash
-vercel --prod
-```
-
-Important: this app has heavier Python dependencies. Vercel serverless functions have bundle and execution-time limits, so large repositories may be better served on Render, Railway, Fly.io, or a VPS.
-
-## Production Notes
-
-- Keep `.env` out of source control.
-- Use Qdrant Cloud for persistent vector storage.
-- Use a GitHub token with only the permissions needed to read public repositories.
-- Large repositories can take longer to parse, embed, and index.
-- For heavy production usage, move repository indexing into a background job queue.
-- Keep retrieval filtered by `project_id`; do not search across all repositories.
-- Monitor Qdrant collection size and API usage.
-
-## Troubleshooting
-
-### Repository Error
-
-Check that:
-
-- The GitHub URL is public and valid.
-- `GITHUB_AUTH` is set.
-- The repository contains supported file types.
-- Network access to GitHub is available.
-- Qdrant credentials are correct.
-
-### Qdrant Error
-
-Check:
-
-- `QDRANT_URL`
-- `QDRANT_API_KEY`
-- The Qdrant cluster status.
-- Whether the collection `github_code` exists or can be created.
-
-### Hugging Face Error
-
-Check:
-
-- `HF_TOKEN`
-- Hugging Face account/API access.
-- Access to model `BAAI/bge-small-en-v1.5`.
-
-### Gemini Error
-
-Check:
-
-- `GEMINI_API_KEY`
-- API access for the configured Gemini model.
-- Quota and billing limits.
-
-### Chat Response Validation Error
-
-The assistant normalizes structured model responses into text before returning them. If this appears again, inspect the raw LLM response shape and update `CodeAssistant._content_to_text()`.
-
-## Development Checks
-
-Compile Python files:
-
-```bash
-python -m compileall app
-```
-
-Check health after starting the server:
-
-```bash
-curl http://127.0.0.1:8000/api/health
-```
-
-Expected:
-
-```json
-{"status":"ok","app":"GitHub Code Assistance"}
-```
-
-## Security
-
-- The frontend never directly connects to GitHub, Qdrant, Hugging Face, or Gemini.
-- All secrets stay on the backend.
-- No login, signup, OAuth, JWT, or user account system is included.
-- Public repository URLs are accepted; private repositories are not part of the intended flow.
-
-## License
-
-Add your preferred license here before publishing the project publicly.
+Keep `data/` private and persistent. Embedded Qdrant requires one process per storage directory. The existing `api/index.py` adapter remains, but ephemeral serverless storage cannot provide durable SQLite history. Use a persistent host for this configuration. Large repositories can hit GitHub quotas, memory limits and request timeouts because indexing is synchronous. Protect public deployments with authentication and request limits. Source snippets, questions and relevant history go to Gemma or another free model via OpenRouter for answer generation. Avoid submitting secrets.

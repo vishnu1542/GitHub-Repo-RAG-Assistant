@@ -146,6 +146,14 @@ elements.repoForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  conversation.disabled = true;
+  elements.messages.replaceChildren();
+  elements.chatInput.value = "";
+  elements.activeRepo.textContent = "No repository selected";
+  elements.projectId.textContent = elements.chunkCount.textContent = "-";
+  threads.replaceChildren();
+  notes.replaceChildren();
+  conversation.querySelectorAll("input").forEach(input => input.value = "");
   setRepositoryLoading(true);
   setChatEnabled(false);
   elements.statusTrack.hidden = false;
@@ -173,6 +181,8 @@ elements.repoForm.addEventListener("submit", async (event) => {
       : "Repository ready";
     elements.repoState.className = "repo-state ready";
     setStatusRows("done");
+    await refresh();
+    conversation.disabled = false;
     setChatEnabled(true);
     appendMessage("assistant", data.message);
     elements.chatInput.focus();
@@ -196,7 +206,7 @@ elements.chatForm.addEventListener("submit", async (event) => {
   appendMessage("user", query);
   elements.chatInput.value = "";
   elements.chatInput.style.height = "auto";
-  elements.sendButton.disabled = true;
+  busy(true);
 
   const loading = appendMessage("assistant", "Thinking through the retrieved code...");
   loading.classList.add("loading");
@@ -207,16 +217,20 @@ elements.chatForm.addEventListener("submit", async (event) => {
       body: JSON.stringify({
         project_id: state.projectId,
         query,
+        thread_id: threads.value || null,
+        ...Object.fromEntries(["language", "file_path", "symbol_name"].map(key =>
+          [key, document.getElementById(key).value.trim() || null])) ,
       }),
     });
 
     loading.remove();
     appendMessage("assistant", data.answer, data.sources || []);
+    await refresh(data.thread_id, false);
   } catch (error) {
     loading.remove();
     appendMessage("assistant", error.message);
   } finally {
-    elements.sendButton.disabled = false;
+    busy(false);
     elements.chatInput.focus();
   }
 });
@@ -234,3 +248,99 @@ elements.chatInput.addEventListener("keydown", (event) => {
 });
 
 checkHealth();
+const conversation = document.querySelector("#conversation");
+const threads = document.querySelector("#threads");
+const notes = document.querySelector("#notes");
+const searchNotes = document.querySelector("#searchNotes");
+
+function busy(value) {
+  conversation.disabled = value;
+  elements.analyzeButton.disabled = value;
+  elements.repoUrl.disabled = value;
+  setChatEnabled(!value);
+}
+
+function api(path, method = "GET", body) {
+  return requestJson("/api/" + path + "?project_id=" + encodeURIComponent(state.projectId), {
+    method, body: JSON.stringify(body),
+  });
+}
+
+async function refresh(selected, render = true) {
+  const list = await api("threads");
+  const options = list.map(t => new Option(t.title, t.thread_id));
+  threads.replaceChildren(...(options.length ? options : [new Option("New conversation", "")]));
+  if (selected) threads.value = selected;
+  if (render) {
+    elements.chatInput.value = "";
+    conversation.querySelectorAll("details:last-child input").forEach(input => input.value = "");
+    elements.messages.replaceChildren();
+    if (threads.value) {
+      const history = await api("threads/" + threads.value);
+      for (const turn of history.turns) {
+        appendMessage("user", turn.question);
+        appendMessage("assistant", turn.answer, turn.sources);
+      }
+    }
+  }
+  document.querySelector("#deleteThread").disabled = !threads.value;
+  document.querySelector("#clearThread").disabled = !threads.value;
+  await loadNotes();
+}
+
+async function manage(action) {
+  busy(true);
+  try {
+    await action();
+  } catch (error) {
+    appendMessage("assistant", error.message);
+  } finally {
+    busy(false);
+  }
+}
+
+async function loadNotes() {
+  const list = await api("memories");
+  notes.replaceChildren();
+  for (const note of list) {
+    const row = document.createElement("div");
+    const label = document.createElement("p");
+    label.textContent = note.content;
+    row.append(label);
+    for (const action of ["Edit", "Remove"]) {
+      const button = document.createElement("button");
+      button.textContent = action;
+      button.onclick = () => manage(async () => {
+        const path = "memories/" + note.id;
+        if (action === "Edit") {
+          const content = prompt("Update memory", note.content)?.trim();
+          if (content) await api(path, "PATCH", {content});
+        } else if (confirm("Remove this memory?")) {
+          await api(path, "DELETE");
+        }
+        await loadNotes();
+      });
+      row.append(button);
+    }
+    notes.append(row);
+  }
+  searchNotes.oninput();
+}
+searchNotes.oninput = () => {
+  for (const row of notes.children) {
+    row.hidden = !row.firstChild.textContent.toLowerCase().includes(searchNotes.value.toLowerCase());
+  }
+};
+threads.onchange = () => manage(() => refresh(threads.value));
+document.querySelector("#newThread").onclick = () => manage(async () => {
+  const created = await api("threads", "POST");
+  await refresh(created.thread_id);
+});
+for (const action of ["clear", "delete"]) {
+  document.querySelector("#" + action + "Thread").onclick = () => manage(async () => {
+    if (!threads.value || !confirm("Remove this conversation’s messages and memories?")) return;
+    const clear = action === "clear";
+    await api("threads/" + threads.value + (clear ? "/memory" : ""), "DELETE");
+    await refresh(clear ? threads.value : undefined);
+  });
+}

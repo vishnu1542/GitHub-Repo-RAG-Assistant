@@ -2,3 +2,7 @@
 __pycache__
 practice.ipynb
 practice2.ipynb
+.venv/
+data/
+.pytest_cache/
+.ruff_cache/

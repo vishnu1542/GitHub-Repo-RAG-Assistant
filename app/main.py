@@ -1,42 +1,46 @@
-from pathlib import Path
+import logging
 import os
-from typing import Any
+from pathlib import Path
+from threading import Lock
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, status
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from github import GithubException, UnknownObjectException
+from openai import (
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    PermissionDeniedError,
+    RateLimitError,
+)
 from pydantic import BaseModel, Field
 
+from app.chunker.chunker import parse_and_chunk_files
+from app.conversations import identity, router
+from app.embeddings.embedding import LocalEmbedder
+from app.github_repo_loader.repo_loader import GitHubRepoLoader
+from app.memory import Memory
+from app.parser.language import enabled
+from app.retrieval.retriever import Retriever
+from app.vector_store.vector_store import store
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR / "frontend"
-DEAD_PROXY_VALUES = {"http://127.0.0.1:9", "https://127.0.0.1:9"}
-
-
-def clear_dead_proxy_environment() -> None:
-    for key in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ):
-        if os.getenv(key) in DEAD_PROXY_VALUES:
-            os.environ.pop(key, None)
-
-
-clear_dead_proxy_environment()
+load_dotenv()
+log = logging.getLogger(__name__)
+index_lock = Lock()
 
 app = FastAPI(
     title="GitHub Code Assistance",
     description="Ask questions about public GitHub repositories using the existing RAG pipeline.",
-    version="1.0.0",
+    version="2.0.0",
 )
 
+app.include_router(router)
 templates = Jinja2Templates(directory=str(FRONTEND_DIR / "templates"))
 app.mount(
     "/static",
@@ -61,10 +65,18 @@ class RepositoryResponse(BaseModel):
 
 class ChatRequest(BaseModel):
     project_id: str = Field(..., min_length=1)
-    query: str = Field(..., min_length=1)
+    query: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+    thread_id: str | None = None
+    language: str | None = None
+    file_name: str | None = None
+    file_path: str | None = None
+    symbol_name: str | None = None
 
 
 class Source(BaseModel):
+    language: str
+    symbol_name: str
+    commit_sha: str
     file_name: str | None = None
     file_path: str | None = None
     start_line: int | None = None
@@ -72,6 +84,7 @@ class Source(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    thread_id: str
     answer: str
     sources: list[Source]
 
@@ -81,151 +94,44 @@ class HealthResponse(BaseModel):
     app: str
 
 
-def create_project_id(repo: Any) -> str:
-    return f"{repo.owner.login}_{repo.name}"
-
-
-def parse_and_chunk_files(files: list[dict[str, Any]]) -> list[Any]:
-    from langchain_core.documents import Document
-
-    from app.chunker.chunker import CodeChunk
-    from app.parser.parser import CodeParser
-
-    parser = CodeParser()
-    chunker = CodeChunk()
-    documents: list[Any] = []
-
-    for file in files:
-        language = file["language"]
-    
-        try:
-            parsed = parser.parse(
-                file["code"],
-                language,
-                file["file_name"],
-                file["path"],
-            )
-    
-            if language in ["json", "csv", "text", "markdown"]:
-                if language == "json":
-                    file_documents = chunker.chunk_json(parsed)
-                elif language == "csv":
-                    file_documents = chunker.chunk_csv(parsed)
-                else:
-                    file_documents = chunker.get_document_chunks(parsed)
-    
-                documents.extend(file_documents)
-                continue
-    
-            tree, language, code, file_name, file_path = parsed
-    
-            chunks = chunker.get_chunks(
-                tree.root_node,
-                code,
-                language,
-                file_name,
-                file_path,
-            )
-    
-            for chunk in chunks:
-                documents.append(
-                    Document(
-                        page_content=chunk["code"],
-                        metadata={
-                            "type": chunk["type"],
-                            "language": chunk["language"],
-                            "start_line": chunk["start_line"],
-                            "end_line": chunk["end_line"],
-                            "file_name": chunk["file_name"],
-                            "file_path": chunk["file_path"],
-                        },
-                    )
-                )
-    
-        except Exception as exc:
-            print(
-                f"SKIPPING FILE: {file['path']} | "
-                f"LANGUAGE: {language} | "
-                f"ERROR: {type(exc).__name__}: {exc}"
-            )
-            continue
-
-    return documents
-
-
 def index_repository(repo_url: str) -> RepositoryResponse:
-    from app.embeddings.embedding import HuggingFaceEmbedder
-    from app.github_repo_loader.repo_loader import GitHubRepoLoader
-    from app.vector_store.vector_store import VectorStore
-
     try:
-        loader = GitHubRepoLoader()
-        repo = loader.get_repositories(repo_url)
-        project_id = create_project_id(repo)
-        vector_store = VectorStore(vector_size=384)
-
-        if vector_store.project_exists(project_id):
+        with index_lock:
+            loader = GitHubRepoLoader()
+            target = loader.get_repositories(repo_url)
+            project = f"{target.owner.login}_{target.name}"
+            sha = target.get_branch(target.default_branch).commit.sha
+            revision = {
+                "commit_sha": sha,
+                "repo_url": target.html_url,
+                "repo_id": target.id,
+                "pipeline": "4-markdown-blocks",
+                "languages": sorted(enabled()),
+                "max_bytes": int(os.getenv("MAX_FILE_BYTES", "262144")),
+            }
+            index = store()
+            current = index.current(project)
+            cached = bool(
+                current and all(current.get(k) == v for k, v in revision.items())
+            )
+            files, docs = [], []
+            if not cached:
+                files = loader.load_repository(target, sha)
+                docs = parse_and_chunk_files(files)
+                if not docs:
+                    raise HTTPException(422, "No indexable files found.")
+                index.publish(project, revision, docs, LocalEmbedder())
             return RepositoryResponse(
-                project_id=project_id,
-                repository=repo.name,
-                owner=repo.owner.login,
-                already_exists=True,
-                message="Repository already indexed. You can start asking questions.",
+                project_id=project,
+                repository=target.name,
+                owner=target.owner.login,
+                already_exists=cached,
+                indexed_files=len(files),
+                chunks=current["chunks"] if cached else len(docs),
+                message="Repository already indexed."
+                if cached
+                else "Repository indexed successfully.",
             )
-
-        files = loader.load_repository(repo)
-        print(f"LOADED FILES: {len(files)}")
-        
-        if not files:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="No supported files were found in this repository.",
-            )
-        
-        documents = parse_and_chunk_files(files)
-        print(f"CREATED CHUNKS: {len(documents)}")
-        
-        if not documents:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="No indexable code chunks were created from this repository.",
-            )
-        
-        embedder = HuggingFaceEmbedder()
-        print("EMBEDDER CREATED")
-        
-        embeddings = embedder.embed_documents(documents)
-        print(f"CREATED EMBEDDINGS: {len(embeddings)}")
-        print(f"EMBEDDING DIMENSION: {len(embeddings[0])}")
-        
-        vector_store.store_embeddings(documents, embeddings, project_id)
-        print("QDRANT UPSERT COMPLETED")
-        # if not files:
-        #     raise HTTPException(
-        #         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        #         detail="No supported files were found in this repository.",
-        #     )
-
-        # documents = parse_and_chunk_files(files)
-        # if not documents:
-        #     raise HTTPException(
-        #         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        #         detail="No indexable code chunks were created from this repository.",
-        #     )
-
-        # embedder = HuggingFaceEmbedder()
-        # embeddings = embedder.embed_documents(documents)
-        # vector_store.store_embeddings(documents, embeddings, project_id)
-
-        return RepositoryResponse(
-            project_id=project_id,
-            repository=repo.name,
-            owner=repo.owner.login,
-            already_exists=False,
-            indexed_files=len(files),
-            chunks=len(documents),
-            message="Repository indexed successfully. You can start asking questions.",
-        )
     except UnknownObjectException as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -241,86 +147,48 @@ def index_repository(repo_url: str) -> RepositoryResponse:
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail="Invalid repository URL, inaccessible repository or incomplete GitHub file list.",
         ) from exc
     except Exception as exc:
-        import traceback
-    
-        print("========== INDEXING ERROR ==========")
-        print(f"TYPE: {type(exc).__name__}")
-        print(f"ERROR: {exc}")
-        traceback.print_exc()
-        print("====================================")
-    
+        log.exception("Repository indexing failed")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"{type(exc).__name__}: {exc}",
+            502, "Indexing failed. Check the backend configuration and service logs."
         ) from exc
 
 
-def source_from_document(document: Any) -> Source:
-    metadata = document.metadata
-    return Source(
-        file_name=metadata.get("file_name"),
-        file_path=metadata.get("file_path"),
-        start_line=metadata.get("start_line"),
-        end_line=metadata.get("end_line"),
+def answer_question(request: ChatRequest, owner: str):
+    if not os.getenv("OPENROUTER_API_KEY", "").strip():
+        raise HTTPException(
+            503, "Set OPENROUTER_API_KEY in .env and restart the server."
+        )
+    project = request.project_id
+    memory = Memory(owner, project)
+    index = store()
+    current = index.current(project)
+    if not current:
+        raise HTTPException(404, "Select and analyze the repository first.")
+    tid = request.thread_id
+    sha = current["commit_sha"]
+    search, history = memory.context(tid, request.query, sha)
+    filters = request.model_dump(
+        include={"file_name", "file_path", "language", "symbol_name"}
     )
+    docs = Retriever(index.client, LocalEmbedder()).retrieve(
+        search, project, current["active"], **filters
+    )
+    sources = []
+    answer = "I could not find relevant code in this repository for that question."
+    if docs:
+        from app.llm.assistance import CodeAssistant
 
-
-def answer_question(project_id: str, query: str) -> ChatResponse:
-    from app.embeddings.embedding import HuggingFaceEmbedder
-    from app.llm.assistance import CodeAssistant
-    from app.retrieval.retriever import Retriever
-    from app.vector_store.vector_store import VectorStore
-
-    try:
-        vector_store = VectorStore(vector_size=384)
-        if not vector_store.project_exists(project_id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository is not indexed yet. Analyze the repository first.",
-            )
-
-        embedder = HuggingFaceEmbedder()
-        retriever = Retriever(vector_store.client, embedder)
-        relevant_documents = retriever.retrieve(query, project_id, top_k=5)
-
-        if not relevant_documents:
-            return ChatResponse(
-                answer="I could not find relevant code in this repository for that question.",
-                sources=[],
-            )
-
-        assistant = CodeAssistant()
-        answer = assistant.generate_answer(query, relevant_documents)
-
-        seen_sources: set[tuple[Any, ...]] = set()
-        sources: list[Source] = []
-        for document in relevant_documents:
-            source = source_from_document(document)
-            source_key = (
-                source.file_path,
-                source.start_line,
-                source.end_line,
-            )
-            if source_key not in seen_sources:
-                seen_sources.add(source_key)
+        answer, used = CodeAssistant().generate_answer(request.query, docs, history)
+        for i in used:
+            source = Source(**docs[i].metadata)
+            if source not in sources:
                 sources.append(source)
-
-        return ChatResponse(answer=answer, sources=sources)
-    except HTTPException:
-        raise
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The assistant could not answer this question. Please try again.",
-        ) from exc
+    tid = tid or memory.create()
+    memory.save(tid, request.query, answer, [s.model_dump() for s in sources], sha)
+    return ChatResponse(thread_id=tid, answer=answer, sources=sources)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -339,8 +207,46 @@ def create_repository(request: RepositoryRequest) -> RepositoryResponse:
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
-    return answer_question(request.project_id, request.query)
+def chat(request: ChatRequest, owner: str = Depends(identity)) -> ChatResponse:
+    try:
+        return answer_question(request, owner)
+    except (AuthenticationError, PermissionDeniedError) as exc:
+        if (
+            isinstance(exc, PermissionDeniedError)
+            and "management key" in exc.message.lower()
+        ):
+            raise HTTPException(
+                403,
+                "OpenRouter management keys cannot run chat. Create a standard API key "
+                "at https://openrouter.ai/settings/keys, replace OPENROUTER_API_KEY "
+                "in .env and restart the backend.",
+            ) from exc
+        raise HTTPException(
+            503, "Check your OpenRouter API key and model permissions."
+        ) from exc
+    except RateLimitError as exc:
+        raise HTTPException(
+            429, "OpenRouter rate or quota limit reached. Try again later."
+        ) from exc
+    except APITimeoutError as exc:
+        raise HTTPException(504, "OpenRouter timed out. Try again.") from exc
+    except APIStatusError as exc:
+        if exc.status_code in (404, 502, 503):
+            raise HTTPException(
+                503,
+                "OpenRouter model unavailable. Retry later or check OPENROUTER_MODEL and your provider settings.",
+            ) from exc
+        raise HTTPException(
+            502,
+            "OpenRouter rejected the chat request. Check the model and account settings.",
+        ) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("Answer generation failed")
+        raise HTTPException(
+            502, "Unable to answer. Check the backend service logs."
+        ) from exc
 
 
 def main() -> None:

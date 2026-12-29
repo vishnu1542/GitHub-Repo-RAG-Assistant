@@ -1,85 +1,102 @@
+import base64
+import logging
 import os
+import re
+from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
-from github import Github
-from dotenv import load_dotenv
-from app.parser.language import ALLOWED_EXTENSIONS, IGNORE_DIRS, EXTENSION_TO_LANGUAGE
+from github import Auth, Github
+from pathspec import GitIgnoreSpec
 
-load_dotenv()
+from app.parser.language import BY_SUFFIX, GENERATED, IGNORE_DIRS, detect
+
+log = logging.getLogger(__name__)
 
 
 class GitHubRepoLoader:
-
     def __init__(self):
         token = os.getenv("GITHUB_AUTH")
-
-        if not token:
-            raise ValueError("GITHUB_AUTH not found")
-
-        self.github = Github(token)
+        self.github = Github(auth=Auth.Token(token) if token else None, timeout=30)
 
     def get_repositories(self, repo_url):
-        parsed = urlparse(repo_url.strip())
+        url = urlparse(repo_url.strip())
+        if (
+            url.scheme not in ("https", "http")
+            or url.netloc.lower() != "github.com"
+            or not re.fullmatch(r"/[\w-]+/[\w.-]+/?", url.path)
+        ):
+            raise ValueError(
+                "Enter a GitHub repository URL with owner and repository name."
+            )
+        repo = self.github.get_repo(url.path.strip("/").removesuffix(".git"))
+        if repo.private or repo.visibility != "public":
+            raise ValueError("Only public repositories are supported.")
+        return repo
 
-        if parsed.netloc.lower() != "github.com":
-            raise ValueError("Please enter a valid GitHub repository URL.")
+    def load_repository(self, repo, sha):
+        tree = repo.get_git_tree(sha, recursive=True)
+        if tree.truncated:
+            raise ValueError("GitHub truncated the file list. Index unchanged.")
+        limit = int(os.getenv("MAX_FILE_BYTES", "262144"))
+        entries = [
+            x
+            for x in tree.tree
+            if x.type == "blob"
+            and x.mode != "120000"
+            and 0 < x.size <= limit
+            and not IGNORE_DIRS.intersection(x.path.lower().split("/")[:-1])
+        ]
 
-        parts = [part for part in parsed.path.strip("/").split("/") if part]
+        def read(item):
+            raw = base64.b64decode(repo.get_git_blob(item.sha).content)
+            if len(raw) != item.size:
+                raise RuntimeError("Incomplete GitHub blob")
+            if b"\0" not in raw:
+                try:
+                    return raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    pass
+            log.info("Skipping binary or non-UTF8 file %s", item.path)
+            return ""
 
-        if len(parts) < 2:
-            raise ValueError("GitHub URL must include an owner and repository name.")
-
-        owner = parts[0]
-        repo_name = parts[1].removesuffix(".git")
-
-        return self.github.get_repo(f"{owner}/{repo_name}")
-
-    def get_files(self, repo):
+        ignores = {}
+        for item in entries:
+            if PurePosixPath(item.path).name == ".gitignore":
+                ignores[item.path.rpartition("/")[0]] = GitIgnoreSpec.from_lines(
+                    read(item).splitlines()
+                )
 
         files = []
-
-        def traverse(path):
-
-            contents = repo.get_contents(path)
-
-            for item in contents:
-
-                if item.type == "dir":
-
-                    if item.name in IGNORE_DIRS:
-                        continue
-
-                    traverse(item.path)
-
-                elif item.type == "file":
-
-                    extension = "." + item.name.split(".")[-1].lower()
-                    file_name = item.path.split("/")[-1]
-
-                    if extension in ALLOWED_EXTENSIONS:
-
-                        language = EXTENSION_TO_LANGUAGE[extension]
-                    
-                        try:
-                            code = item.decoded_content.decode("utf-8")
-                        except UnicodeDecodeError as exc:
-                            print(
-                                f"SKIPPING NON-UTF8 FILE: {item.path} | "
-                                f"ERROR: {type(exc).__name__}: {exc}"
-                            )
-                            continue
-                    
-                        files.append({
-                            "language": language,
-                            "path": item.path,
-                            "file_name": file_name,
-                            "code": code
-                        })
-
-        # This must be outside traverse()
-        traverse("")
-
+        for item in entries:
+            path = PurePosixPath(item.path)
+            if path.name == ".gitignore" or GENERATED.search(path.name):
+                continue
+            if path.suffix and path.suffix.lower() not in BY_SUFFIX:
+                log.info("Unsupported extension %s", item.path)
+                continue
+            if any(
+                spec.match_file(item.path.removeprefix(folder + "/"))
+                for folder, spec in ignores.items()
+                if not folder or item.path.startswith(folder + "/")
+            ):
+                continue
+            code = read(item)
+            if not code.strip() or re.search(
+                r"@generated|auto-generated|generated .*do not edit|^version https://git-lfs",
+                code[:500],
+                re.IGNORECASE,
+            ):
+                continue
+            language = detect(item.path, code)
+            if not language:
+                log.info("Disabled or unknown language %s", item.path)
+                continue
+            files.append(
+                {
+                    "language": language,
+                    "path": item.path,
+                    "file_name": path.name,
+                    "code": code,
+                }
+            )
         return files
-
-    def load_repository(self, repo):
-        return self.get_files(repo)

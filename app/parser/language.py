@@ -1,167 +1,101 @@
-from typing import Any,List,Dict
-import tree_sitter_python
-import tree_sitter_java
-import tree_sitter_javascript
-import tree_sitter_typescript
-import tree_sitter_html
-import tree_sitter_css
-import tree_sitter_c
-import tree_sitter_cpp
-import tree_sitter_c_sharp
-import tree_sitter_go
-import tree_sitter_rust
-import tree_sitter_php
-import tree_sitter_ruby
-ALLOWED_EXTENSIONS = {
-    ".py",
-    ".java",
-    ".js",
-    ".ts",
-    ".html",
-    ".css",
-    ".c",
-    ".h",
-    ".cpp",
-    ".go",
-    ".rs",
-    ".php",
-    ".rb",
-    ".cs",
-    ".json",
-    ".csv",
-    ".txt",
-    ".md",
+import os
+import re
+from pathlib import PurePosixPath
+
+EXTENSIONS = {
+    "python": "py pyi pyw",
+    "java": "java",
+    "javascript": "js jsx mjs cjs",
+    "typescript": "ts tsx mts cts",
+    "c": "c h",
+    "cpp": "cpp cc cxx hpp hxx hh ipp",
+    "csharp": "cs csx",
+    "go": "go",
+    "rust": "rs",
+    "php": "php phtml",
+    "ruby": "rb rake gemspec",
+    "kotlin": "kt kts",
+    "swift": "swift",
+    "html": "html htm",
+    "css": "css",
+    "sql": "sql ddl",
+    "bash": "sh bash",
+    "json": "json jsonl",
+    "yaml": "yaml yml",
+    "markdown": "md markdown mdx",
+    "csv": "csv",
+    "text": "txt",
+}
+BY_SUFFIX = {
+    "." + ext: lang
+    for lang, extensions in EXTENSIONS.items()
+    for ext in extensions.split()
 }
 IGNORE_DIRS = {
     ".git",
     "node_modules",
+    "vendor",
+    "deps",
     "__pycache__",
     ".venv",
     "venv",
     "dist",
-    "build"
+    "build",
+    "target",
+    "coverage",
+    ".next",
+    ".gradle",
+    "bin",
+    "obj",
+    "out",
+    ".cache",
+    "third_party",
 }
-EXTENSION_TO_LANGUAGE = {
-    ".py": "python",
-    ".java": "java",
+GENERATED = re.compile(
+    r"(\.min\.|\.generated\.|\.g\.cs$|\.pb\.go$|_pb2\.py$|(?:package-lock|composer\.lock|pnpm-lock|npm-shrinkwrap)\b)",
+    re.IGNORECASE,
+)
 
-    ".js": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
 
-    ".ts": "typescript",
-    ".tsx": "tsx",
+def enabled():
+    names = os.getenv("SUPPORTED_LANGUAGES", "")
+    return {s.strip().lower() for s in names.split(",")} if names else set(EXTENSIONS)
 
-    ".html": "html",
-    ".htm": "html",
 
-    ".css": "css",
+def detect(path, code):
+    file = PurePosixPath(path)
+    lang = BY_SUFFIX.get(file.suffix.lower())
+    if file.suffix == ".C" or (
+        file.suffix == ".h" and re.search(r"\b(namespace|class|template)\b|std::", code)
+    ):
+        lang = "cpp"
+    if not file.suffix:
+        lang = {
+            "Gemfile": "ruby",
+            "Rakefile": "ruby",
+            "README": "markdown",
+            ".bashrc": "bash",
+        }.get(file.name)
+        if code.startswith("#!"):
+            match = re.search(
+                r"\b(python|ruby|node|bash|sh|php)[\d.]*\b", code.split("\n", 1)[0]
+            )
+            if match:
+                lang = {"node": "javascript", "sh": "bash"}.get(match[1], match[1])
+    return lang if lang in enabled() else None
 
-    ".c": "c",
-    ".h": "c",
 
-    ".cpp": "cpp",
-    ".cc": "cpp",
-    ".cxx": "cpp",
-    ".hpp": "cpp",
-
-    ".cs": "csharp",
-    ".go": "go",
-    ".rs": "rust",
-    ".php": "php",
-    ".rb": "ruby",
-
-    ".csv": "csv",
-    ".json": "json",
-    ".txt": "text",
-    ".md": "markdown",
-}
-TREE_SITTER_LANGUAGES = {
-    "python": tree_sitter_python,
-    "java": tree_sitter_java,
-    "javascript": tree_sitter_javascript,
-    "typescript": tree_sitter_typescript,
-    "html": tree_sitter_html,
-    "css": tree_sitter_css,
-    "c": tree_sitter_c,
-    "cpp": tree_sitter_cpp,
-    "csharp": tree_sitter_c_sharp,
-    "go": tree_sitter_go,
-    "rust": tree_sitter_rust,
-    "php": tree_sitter_php,
-    "ruby": tree_sitter_ruby,
-}
-CHUNK_NODE_TYPES = {
-
-    "python": {
-        "class": "class_definition",
-        "method": "function_definition",
-        "function": "function_definition"
-    },
-
-    "java": {
-        "class": "class_declaration",
-        "method": "method_declaration",
-        "function": None
-    },
-
-    "javascript": {
-        "class": "class_declaration",
-        "method": "method_definition",
-        "function": "function_declaration"
-    },
-
-    "typescript": {
-        "class": "class_declaration",
-        "method": "method_definition",
-        "function": "function_declaration"
-    },
-
-    "tsx": {
-        "class": "class_declaration",
-        "method": "method_definition",
-        "function": "function_declaration"
-    },
-
-    "c": {
-        "class": None,
-        "method": "function_definition",
-        "function": "function_definition"
-    },
-
-    "cpp": {
-        "class": "class_specifier",
-        "method": "function_definition",
-        "function": "function_definition"
-    },
-
-    "csharp": {
-        "class": "class_declaration",
-        "method": "method_declaration",
-        "function": None
-    },
-
-    "go": {
-        "class": None,
-        "method": "method_declaration",
-        "function": "function_declaration"
-    },
-
-    "rust": {
-        "class": "struct_item",
-        "method": "function_item",
-        "function": "function_item"
-    },
-
-    "php": {
-        "class": "class_declaration",
-        "method": "method_declaration",
-        "function": "function_definition"
-    },
-
-    "ruby": {
-        "class": "class",
-        "method": "method",
-        "function": "method"
-    }
+STRUCTURE = {
+    "python": r"(?:async\s+)?(?:def|class)\s+|@",
+    "sql": r"(?:create\s+(?:or\s+replace\s+)?(?:table|view|function|procedure|index)\s+|select\b|with\s+|insert into\s+|update\s+)",
+    "swift": r".*?\b(?:func|struct|protocol|class|enum|extension)\s+",
+    "kotlin": r".*?\b(?:fun|class|interface|object)\s+",
+    "yaml": r"(?:---|(?=[\w.-]+:))",
+    "json": r'"(?=[^"]+":)',
+    "bash": r"(?:function\s+|(?=\w+\s*\(\)))",
+    "ruby": r"(?:def|class|module)\s+",
+    "go": r"(?:func|type)\s+",
+    "rust": r"(?:pub\s+)?(?:fn|impl|struct|enum|trait)\s+",
+    "html": r"<",
+    "css": r"(?=[.#\w-]+.*\{)",
 }

@@ -74,6 +74,26 @@
               <dd id="chunkCount">-</dd>
             </div>
           </dl>
+          <fieldset id="conversation" disabled>
+            <legend>Conversations</legend>
+            <select id="threads" aria-label="Conversation"></select>
+            <div class="actions">
+              <button id="newThread">New</button>
+              <button id="clearThread">Clear</button>
+              <button id="deleteThread">Delete</button>
+            </div>
+            <details>
+              <summary>Repository memories</summary>
+              <input id="searchNotes" placeholder="Search memories" aria-label="Search memories"/>
+              <div id="notes"></div>
+            </details>
+            <details>
+              <summary>Code filters</summary>
+              <input id="language" placeholder="Language (e.g. python)" aria-label="Language"/>
+              <input id="file_path" placeholder="Exact file path" aria-label="File path"/>
+              <input id="symbol_name" placeholder="Exact symbol" aria-label="Symbol"/>
+            </details>
+          </fieldset>
         </aside>
 
         <section class="chat-panel" aria-labelledby="chatTitle">

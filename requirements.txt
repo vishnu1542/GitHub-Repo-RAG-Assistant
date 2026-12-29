@@ -1,6 +1,5 @@
 # Code parsing
 tree-sitter
-
 tree-sitter-python
 tree-sitter-java
 tree-sitter-javascript
@@ -14,6 +13,15 @@ tree-sitter-go
 tree-sitter-rust
 tree-sitter-php
 tree-sitter-ruby
+tree-sitter-json
+tree-sitter-bash
+tree-sitter-yaml
+tree-sitter-kotlin
+tree-sitter-swift
+tree-sitter-sql
+tree-sitter-markdown
+pathspec
+
 # GitHub
 PyGithub
 
@@ -21,19 +29,16 @@ PyGithub
 fastapi==0.117.1
 uvicorn==0.34.0
 jinja2
-
-# Environment variables
 python-dotenv
 
-##Chunking
+# Retrieval and generation
 langchain_core
 langchain_text_splitters
-# Embeddings
 huggingface_hub
-
-# Vector database
+numpy
+onnxruntime
+tokenizers>=1.0.1,<2
 qdrant_client
-
-# LLM
-openai
-langchain_google_genai
+openai>=1.68
+psycopg[binary]>=3.2,<4
+certifi
