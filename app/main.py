@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -42,9 +43,16 @@ app = FastAPI(
 
 app.include_router(router)
 templates = Jinja2Templates(directory=str(FRONTEND_DIR / "templates"))
+# Give each release a distinct browser cache key for its styles and scripts.
+static_dir = FRONTEND_DIR / "static"
+asset_hash = hashlib.sha256()
+for asset in sorted(static_dir.rglob("*")):
+    if asset.suffix in {".js", ".css"}:
+        asset_hash.update(asset.read_bytes())
+templates.env.globals["asset_version"] = asset_hash.hexdigest()[:16]
 app.mount(
     "/static",
-    StaticFiles(directory=str(FRONTEND_DIR / "static")),
+    StaticFiles(directory=str(static_dir)),
     name="static",
 )
 
@@ -193,7 +201,9 @@ def answer_question(request: ChatRequest, owner: str):
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(request, "index.html")
+    return templates.TemplateResponse(
+        request, "index.html", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @app.get("/api/health", response_model=HealthResponse)

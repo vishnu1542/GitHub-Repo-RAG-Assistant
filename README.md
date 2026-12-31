@@ -1,6 +1,19 @@
-# GitHub Code Assistance
+# RepoLens · GitHub Code Assistance
 
-Analyze a public GitHub repository, ask about its implementation and resume previous conversations. The FastAPI app serves both the chat interface and the API.
+Ask questions about a public GitHub repository and follow the citations back to the code. RepoLens indexes 20 programming languages, configuration files and documentation. FastAPI serves the interface and API together.
+
+![RepoLens chat showing a comparison table, highlighted Python code and file citations](docs/chat.png)
+
+*Illustrative conversation using a fictional storefront repository.*
+
+## Explore a repository
+
+1. Paste a repository URL such as `https://github.com/pallets/flask` or choose an example. Select **Analyze repository**.
+2. Try “Where does a request first enter the application?” Press **Enter** to send or **Shift+Enter** for a new line. Use **Code filters** to narrow a question by language, file or symbol.
+3. Open a source citation to inspect the relevant lines on GitHub at the indexed commit. **Copy code** copies a single example. **Copy answer** copies the full Markdown reply.
+4. Choose **New chat** to start a separate discussion. To resume later, open the same repository in the same browser and select a saved chat under **Conversations**. If history fails to load, use **Retry**. **Repository memories** lets you search, edit and remove saved notes.
+
+On phones, open the top-left menu for repository controls. The theme button switches between light and dark mode. New and saved replies support headings, bold text, lists, blockquotes, tables and highlighted code. Wide tables and code blocks scroll independently.
 
 ## Local setup
 
@@ -13,7 +26,13 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-For hosted Gemma chat, create an [OpenRouter API key](https://openrouter.ai/settings/keys) and set OPENROUTER_API_KEY in your private .env file. Restart the backend after editing. Indexing and query embeddings run locally without a Hugging Face token. The [free Gemma endpoint](https://openrouter.ai/google/gemma-4-31b-it:free) has rate limits and may be temporarily unavailable. If Gemma reports an upstream rate limit, the app retries once via the [OpenRouter free router](https://openrouter.ai/openrouter/free) and uses that route for two minutes. The router may send the same context to a different free model. Account limits still apply. Only model IDs ending in `:free` and `openrouter/free` are accepted. Set a public-read `GITHUB_AUTH` token for higher request limits. Keep tokens out of source control. The example config uses persistent embedded Qdrant and SQLite and needs no database server.
+- **Chat** requires an [OpenRouter API key](https://openrouter.ai/settings/keys). Set `OPENROUTER_API_KEY` in your private `.env` file. Restart the backend after editing.
+- **Indexing** runs locally without a Hugging Face token. A public-read `GITHUB_AUTH` token is optional for higher GitHub request limits. Keep tokens out of source control.
+- **Storage** defaults to embedded Qdrant and SQLite. For hosted conversation history, see [Neon cloud memory](#neon-cloud-memory).
+
+The [free Gemma endpoint](https://openrouter.ai/google/gemma-4-31b-it:free) can be rate limited. On an upstream rate limit, the app retries once via the [OpenRouter free router](https://openrouter.ai/openrouter/free) and uses that route for two minutes. The router may send the same context to a different free model. Account limits still apply. Only model IDs ending in `:free` and `openrouter/free` are accepted.
+
+Start the server from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.main
@@ -21,7 +40,9 @@ For hosted Gemma chat, create an [OpenRouter API key](https://openrouter.ai/sett
 
 On macOS or Linux use `python3.12 -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -r requirements.txt`, `cp -n .env.example .env`, edit the file and run `python -m app.main`.
 
-Open [the app](http://127.0.0.1:8000/) or [interactive API docs](http://127.0.0.1:8000/docs). Analyze a repository by its root URL. Select a conversation or ask a question to start one. Use **Code filters** to narrow retrieval. **Repository memories** lets you review, search, edit and remove extracted notes.
+Open [the app](http://127.0.0.1:8000/) or [interactive API docs](http://127.0.0.1:8000/docs).
+
+The browser loads markdown-it, Highlight.js and Inter from [local assets](app/frontend/static/vendor). Their licenses are included. No frontend build is required. The renderer disables raw HTML and displays image descriptions without fetching remote images.
 
 ## Architecture
 
@@ -73,7 +94,7 @@ To narrow a search, set the file path filter to `README.md` and the symbol filte
 
 `github_code` uses unnamed 384-dimensional cosine vectors for `BAAI/bge-small-en-v1.5`. The app creates a missing collection and checks existing dimensions and distance before writing. An incompatible collection requires a separate compatible database or a deliberate migration. The app never drops the collection.
 
-**Analyze each repository again after switching to local embeddings after upgrading.** Old unversioned points stay on disk and are excluded from retrieval. The original `owner_repository` project ID is preserved. Each chunk stores `project_id`, `repo_id`, `repo_url`, `commit_sha`, `generation`, `language`, `file_path`, `file_name`, `chunk_type`, `symbol_name`, `symbols`, `imports`, `strategy`, one-based inclusive `start_line` and `end_line`, and original source in `code`.
+**Analyze each repository again after switching to local embeddings.** Old unversioned points stay on disk and are excluded from retrieval. The original `owner_repository` project ID is preserved. Each chunk stores `project_id`, `repo_id`, `repo_url`, `commit_sha`, `generation`, `language`, `file_path`, `file_name`, `chunk_type`, `symbol_name`, `symbols`, `imports`, `strategy`, one-based inclusive `start_line` and `end_line`, and original source in `code`.
 
 Matching commit, repository and pipeline settings reuse the active index. Changes trigger a full rebuild. Each batch is written under a fresh generation. A verified count precedes the single active-pointer upsert. Readers filter by project and active generation. Failed staging and old generations are cleaned up on a best-effort basis. An interrupted process or ambiguous write timeout can leave invisible points. Allow space for two generations. Use one indexing process. Concurrent writers on separate hosts require external coordination.
 
@@ -146,7 +167,7 @@ node --check app/frontend/static/app.js
 
 For the optional PostgreSQL migration and rollback tests, install `pgserver` in the test environment. These tests use a disposable local server without your Neon credentials.
 
-For the optional headless UI test, install Google Chrome and run `.\.venv\Scripts\python.exe -m pip install playwright` before pytest. The suite uses fixture blobs, mocked external providers, real grammar libraries, local Qdrant and temporary SQLite. It exercises failed updates, isolation, restart persistence, citation resolution and conversation management. Server-side payload index behavior and hosted model quality require separate live validation.
+For the optional headless UI test, install Google Chrome and run `.\.venv\Scripts\python.exe -m pip install playwright` before pytest. The browser test checks mobile table scrolling, formatting in reopened chats, code examples and unsafe markup. The suite uses fixture blobs, mocked external providers, real grammar libraries, local Qdrant and temporary SQLite. It exercises failed updates, isolation, restart persistence, citation resolution and conversation management. Server-side payload index behavior and hosted model quality require separate live validation.
 
 ## Vercel model cache
 

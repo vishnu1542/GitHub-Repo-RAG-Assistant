@@ -205,7 +205,17 @@ def env(monkeypatch, tmp_path):
 def test_api(env):
     c = env.client
     assert c.get("/api/health").json()["status"] == "ok"
-    assert 'id="threads"' in c.get("/").text
+    home = c.get("/")
+    assert home.headers["cache-control"] == "no-cache"
+    assert 'id="threads"' in home.text
+    version = main.templates.env.globals["asset_version"]
+    for asset in (
+        "styles.css",
+        "vendor/markdown-it.min.js",
+        "vendor/highlight.min.js",
+        "app.js",
+    ):
+        assert f'/static/{asset}?v={version}"' in home.text
     assert "/api/chat" in c.get("/static/app.js").text
     data = env.analyze().json()
     assert data["indexed_files"] == 20
@@ -332,6 +342,21 @@ def test_restart(env):
 
 
 def test_browser(env):
+    env.repo.sha = "a" * 40
+    env.reply["text"] = """## Authentication
+
+Check the **token** in `items[1]` first. [1]
+
+| Step | Input | Output | Status | Explanation | Fallback |
+| --- | --- | --- | --- | --- | --- |
+| Verify | Token | User | OK | Valid | Reject |
+
+```python
+print(items[1])
+```
+
+<img src=x onerror="alert(1)">
+[unsafe](javascript:alert(1))"""
     sync = pytest.importorskip("playwright.sync_api")
     with sync.sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
@@ -356,15 +381,40 @@ def test_browser(env):
 
         page.route("http://testserver/**", handle)
         page.goto("http://testserver/")
+        sync.expect(page.locator("#healthStatus")).to_have_text("System online")
+        sync.expect(page.locator(".topbar")).to_have_css("height", "72px")
+        sync.expect(page.locator("#analyzeButton")).to_be_in_viewport()
+        assert page.locator(".url-box").evaluate(
+            "el => Math.abs(el.getBoundingClientRect().x * 2 + el.offsetWidth - innerWidth) < 2"
+        )
         page.fill("#repoUrl", env.repo.html_url)
         page.click("#analyzeButton")
         page.fill("#chatInput", "Explain authentication")
         page.click("#sendButton")
         page.wait_for_selector(".source-chip")
+        sync.expect(page.locator(".answer h2")).to_have_text("Authentication")
+        sync.expect(page.locator(".answer strong")).to_have_text("token")
+        sync.expect(page.locator(".answer p code")).to_have_text("items[1]")
+        sync.expect(page.locator(".answer pre code")).to_have_text("print(items[1])")
+        sync.expect(page.locator(".copy-code")).to_be_visible()
+        sync.expect(
+            page.locator(".answer img, .answer a[href^='javascript:']")
+        ).to_have_count(0)
+        sync.expect(page.locator(".sources a")).to_have_count(1)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.click("#theme")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator(".table-wrap").evaluate(
+            "el => el.scrollWidth > el.clientWidth"
+        )
+        page.click("#menu")
         page.click("#newThread")
+        page.set_viewport_size({"width": 1280, "height": 800})
         sync.expect(page.locator("#threads option")).to_have_count(2)
         page.select_option("#threads", index=1)
         page.wait_for_selector(".source-chip")
+        sync.expect(page.locator(".answer th")).to_have_count(6)
+        sync.expect(page.locator(".answer strong")).to_have_text("token")
         page.once("dialog", lambda dialog: dialog.accept())
         page.click("#clearThread")
         sync.expect(page.locator(".source-chip")).to_have_count(0)

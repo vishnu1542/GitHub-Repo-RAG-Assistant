@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 208" fill="none">
+  <defs>
+    <linearGradient id="face" x2=".85" y2="1"><stop stop-color="#91bcff"/><stop offset=".45" stop-color="#538bff"/><stop offset="1" stop-color="#2854eb"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#5389ff"/><stop offset=".48" stop-color="#2e5bea"/><stop offset=".51" stop-color="#1742cb"/><stop offset="1" stop-color="#416ffb"/></linearGradient>
+    <linearGradient id="paper" x2=".8" y2=".8"><stop stop-color="white"/><stop offset="1" stop-color="#dceaff"/></linearGradient>
+    <path id="tile" d="M-84-5 -11-42 Q0-48 11-42 L84-5 Q95 1 84 7 L11 44 Q0 50-11 44 L-84 7 Q-95 1-84-5Z"/>
+    <path id="side" d="M-89.5 1v10q0 3 5.5 6l73 37q11 6 22 0l73-37q5.5-3 5.5-6V1"/>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="#87a6e1"/></pattern>
+    <radialGradient id="maskgrad"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="fade"><rect width="640" height="208" fill="url(#maskgrad)"/></mask>
+    <filter id="blur" x="-60%" y="-200%" width="220%" height="500%"><feGaussianBlur stdDeviation="11"/></filter>
+    <g id="plate"><use href="#side" fill="#b0caff" stroke="#91b5fa"/><use href="#tile" fill="url(#paper)" stroke="#97bafa" stroke-width="1.4"/><path d="M-64 25l12 6m4 2 5 2" stroke="#5284f6" stroke-linecap="round" stroke-width="3"/></g>
+    <g id="node"><circle r="6" fill="#e1ecff" stroke="#97bbff"/><circle r="2.6" fill="#4778ff"/></g>
+  </defs>
+  <rect width="640" height="208" fill="url(#dots)" mask="url(#fade)" opacity=".85"/>
+  <g stroke="#91b6fd" stroke-width="1.35" stroke-linejoin="round">
+    <path d="M240 99l-66-34h-49m115 55-76 39h-52m277-75 76-38h44m-121 65 75 38h61"/>
+    <path stroke-dasharray="4 5" d="M276 102l-105 5-42 22H44m342-31h111l41-21h55M269 65l-53-27h-18m174 96 75 39h24"/>
+  </g>
+  <use href="#node" x="125" y="65"/><use href="#node" x="112" y="159"/><use href="#node" x="509" y="46"/><use href="#node" x="524" y="149"/>
+  <g fill="#719dfc"><circle cx="171" cy="107" r="3.6"/><circle cx="198" cy="38" r="3.6"/><circle cx="471" cy="173" r="3.6"/><circle cx="497" cy="98" r="3.6"/></g>
+  <g transform="translate(320 61)">
+    <ellipse cy="107" rx="70" ry="16" fill="#3361e1" opacity=".22" filter="url(#blur)"/>
+    <use href="#plate" y="64"/>
+    <use href="#plate" y="32"/>
+    <use href="#side" fill="url(#edge)" stroke="#2d5de5"/>
+    <use href="#tile" fill="url(#face)" stroke="#426ff6" stroke-width="1.5"/>
+    <use href="#tile" transform="scale(.96 .93)" stroke="white" stroke-opacity=".38"/>
+    <path d="M-20-10-39 0l19 10M20-10 39 0 20 10M9-16-9 16" stroke="white" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>
